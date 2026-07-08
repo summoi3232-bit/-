@@ -54,12 +54,18 @@ function toast(msg){
 }
 
 // ===================== الطلاب =====================
-function addStudent(name, age, level){
-  const s = {id:uid(), name, age, level, createdAt: todayStr()};
+function addStudent(name, age, level, birthDate, birthPlace){
+  const s = {id:uid(), name, age, level, birthDate, birthPlace, createdAt: todayStr()};
   DB.students.push(s);
   DB.activeStudent = s.id;
   saveDB();
   return s;
+}
+function updateStudent(id, patch){
+  const s = DB.students.find(s=>s.id===id);
+  if(!s) return;
+  Object.assign(s, patch);
+  saveDB();
 }
 function deleteStudent(id){
   DB.students = DB.students.filter(s=>s.id!==id);
@@ -198,11 +204,16 @@ function renderDashboard(root, student){
   const st7 = computeStats(student.id, "week");
   root.innerHTML = `
     <div class="card">
-      <h3><span class="dot"></span> بطاقة المتعلم</h3>
-      <div class="grid g4">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+        <h3 style="margin:0"><span class="dot"></span> بطاقة المتعلم</h3>
+        <button class="btn btn-sm btn-gold no-print" onclick="editingStudentId='${student.id}'; switchView('students')">✎ تعديل البيانات</button>
+      </div>
+      <div class="grid g3">
         <div><label>الاسم</label><div>${student.name}</div></div>
         <div><label>السن</label><div>${student.age||'—'}</div></div>
         <div><label>المستوى الدراسي</label><div>${student.level||'—'}</div></div>
+        <div><label>تاريخ الميلاد</label><div>${student.birthDate||'—'}</div></div>
+        <div><label>مكان الميلاد</label><div>${student.birthPlace||'—'}</div></div>
         <div><label>تاريخ الالتحاق</label><div>${student.createdAt}</div></div>
       </div>
     </div>
@@ -223,8 +234,19 @@ function renderDashboard(root, student){
   `;
 }
 
+function trackBadges(s){
+  const items = [];
+  if(s.hifz) items.push(['الحفظ','var(--good)']);
+  if(s.murajaa && (s.murajaa.qareeb?.surahFrom || s.murajaa.baeed?.surahFrom || s.murajaa.qareeb?.evaluation || s.murajaa.baeed?.evaluation)) items.push(['المراجعة','var(--gold)']);
+  if(s.talawahNazariyyah) items.push(['التلاوة النظرية','var(--palm)']);
+  if(s.talawah) items.push(['التلاوة','var(--bad)']);
+  if(!items.length) return '';
+  return `<div style="margin-bottom:10px">${items.map(([l,c])=>`<span class="chip" style="background:${c}22;color:${c};margin-left:6px">${l}</span>`).join('')}</div>`;
+}
+
 function renderSessionSummary(s){
   return `
+    ${trackBadges(s)}
     <div class="grid g2">
       <div><span class="subhead"><span class="dot"></span>الحفظ</span>
         ${s.hifz?.surahFrom? `<p>${surahRangeLabel(s.hifz)} ${evalChip(s.hifz.evaluation)}</p><p class="small-note">المقدار القادم: ${s.hifz.nextPortion||'—'}</p>` : '<p class="small-note">لم يسجَّل</p>'}
@@ -246,53 +268,82 @@ function renderSessionSummary(s){
 }
 
 // ---------- المتعلمون ----------
+let editingStudentId = null;
+
 function renderStudents(root){
+  const editing = editingStudentId ? DB.students.find(s=>s.id===editingStudentId) : null;
   root.innerHTML = `
     <div class="card">
-      <h3><span class="dot"></span> إضافة متعلم جديد</h3>
+      <h3><span class="dot"></span> ${editing? 'تعديل بيانات المتعلم: '+editing.name : 'إضافة متعلم جديد'}</h3>
       <div class="grid g3">
-        <div class="field"><label>الاسم الكامل</label><input id="ns-name" placeholder="مثال: عبد الله محمد"></div>
-        <div class="field"><label>السن</label><input id="ns-age" type="number" min="3" max="90"></div>
-        <div class="field"><label>المستوى الدراسي</label><input id="ns-level" placeholder="مثال: السنة الثالثة ابتدائي"></div>
+        <div class="field"><label>الاسم الكامل</label><input id="ns-name" placeholder="مثال: عبد الله محمد" value="${editing?.name||''}"></div>
+        <div class="field"><label>السن</label><input id="ns-age" type="number" min="3" max="90" value="${editing?.age||''}"></div>
+        <div class="field"><label>المستوى الدراسي</label><input id="ns-level" placeholder="مثال: السنة الثالثة ابتدائي" value="${editing?.level||''}"></div>
+        <div class="field"><label>تاريخ الميلاد</label><input id="ns-bdate" type="date" value="${editing?.birthDate||''}"></div>
+        <div class="field"><label>مكان الميلاد</label><input id="ns-bplace" placeholder="مثال: الرباط" value="${editing?.birthPlace||''}"></div>
       </div>
-      <button class="btn btn-primary" style="margin-top:12px" onclick="onAddStudent()">إضافة المتعلم</button>
+      <div style="display:flex;gap:10px;margin-top:12px">
+        <button class="btn btn-primary" onclick="onSaveStudent()">${editing? '💾 حفظ التعديلات' : 'إضافة المتعلم'}</button>
+        ${editing? `<button class="btn btn-line" onclick="editingStudentId=null; render()">إلغاء التعديل</button>` : ''}
+      </div>
     </div>
     <div class="card">
       <h3><span class="dot"></span> قائمة المتعلمين (${DB.students.length})</h3>
-      ${DB.students.length? `<table><thead><tr><th>الاسم</th><th>السن</th><th>المستوى</th><th>الجلسات</th><th></th></tr></thead>
+      ${DB.students.length? `<table><thead><tr><th>الاسم</th><th>السن</th><th>المستوى</th><th>تاريخ الميلاد</th><th>مكان الميلاد</th><th>الجلسات</th><th></th></tr></thead>
       <tbody>${DB.students.map(s=>`
         <tr>
           <td>${s.name}</td><td>${s.age||'—'}</td><td>${s.level||'—'}</td>
+          <td>${s.birthDate||'—'}</td><td>${s.birthPlace||'—'}</td>
           <td>${studentSessions(s.id).length}</td>
           <td style="display:flex;gap:6px">
             <button class="btn btn-sm btn-line" onclick="DB.activeStudent='${s.id}'; saveDB(); switchView('dashboard')">فتح</button>
+            <button class="btn btn-sm btn-gold" onclick="editingStudentId='${s.id}'; render(); window.scrollTo(0,0)">تعديل</button>
             <button class="btn btn-sm btn-danger" onclick="onDeleteStudent('${s.id}')">حذف</button>
           </td>
         </tr>`).join('')}</tbody></table>` : `<div class="empty">لا يوجد متعلمون مسجّلون بعد.</div>`}
     </div>
   `;
 }
-function onAddStudent(){
+function onSaveStudent(){
   const name = document.getElementById("ns-name").value.trim();
   if(!name) return toast("أدخل اسم المتعلم أولاً");
   const age = document.getElementById("ns-age").value;
   const level = document.getElementById("ns-level").value.trim();
-  addStudent(name, age, level);
-  toast("تمت إضافة المتعلم");
-  switchView("dashboard");
+  const birthDate = document.getElementById("ns-bdate").value;
+  const birthPlace = document.getElementById("ns-bplace").value.trim();
+  if(editingStudentId){
+    updateStudent(editingStudentId, {name, age, level, birthDate, birthPlace});
+    toast("تم حفظ تعديلات المتعلم");
+    editingStudentId = null;
+    render();
+  }else{
+    addStudent(name, age, level, birthDate, birthPlace);
+    toast("تمت إضافة المتعلم");
+    switchView("dashboard");
+  }
 }
 function onDeleteStudent(id){
   if(confirm("هل تريد حذف هذا المتعلم وجميع سجلاته؟ لا يمكن التراجع.")){
+    if(editingStudentId===id) editingStudentId = null;
     deleteStudent(id);
     render();
   }
 }
 
 // ---------- تسجيل جلسة ----------
+// المسارات مستقلة: يمكن أن تحتوي الجلسة على مسار واحد أو أكثر حسب اختيار المُحفِّظ
+const TRACK_META = {
+  hifz:      {label:"مسار الحفظ",       field:"hifz"},
+  murajaa:   {label:"مسار المراجعة",    field:"murajaa"},
+  nazariyyah:{label:"التلاوة النظرية",  field:"talawahNazariyyah"},
+  talawah:   {label:"مسار التلاوة",     field:"talawah"},
+};
+
 function startNewSession(){
   const student = activeStudent();
   sessionDraft = {
     id: uid(), studentId: student.id, date: todayStr(), attendance: "حاضر",
+    tracks: {hifz:true, murajaa:true, nazariyyah:true, talawah:true},
     hifz: {surahFrom:SURAHS[0], ayahFrom:"", surahTo:"", ayahTo:"", evaluation:"", nextPortion:""},
     murajaa: {
       qareeb: {surahFrom:SURAHS[0], ayahFrom:"", surahTo:"", ayahTo:"", evaluation:""},
@@ -305,9 +356,15 @@ function startNewSession(){
   switchView("session");
 }
 
+function toggleTrack(key, val){
+  sessionDraft.tracks[key] = val;
+  render();
+}
+
 function renderSession(root, student){
   if(!sessionDraft) startNewSession();
   const d = sessionDraft;
+  const includedCount = Object.values(d.tracks).filter(Boolean).length;
   root.innerHTML = `
     <div class="card">
       <div class="grid g3">
@@ -321,27 +378,42 @@ function renderSession(root, student){
           </div>
         </div>
       </div>
+      <p class="small-note" style="margin-top:12px">اختر مسارًا واحدًا أو أكثر لهذه الجلسة عبر مفتاح "تضمين" أعلى كل مسار — لا يشترط تسجيل الأربعة معًا.</p>
     </div>
 
     <div class="tabs no-print">
-      ${tabBtn('hifz','مسار الحفظ')}
-      ${tabBtn('murajaa','مسار المراجعة')}
-      ${tabBtn('nazariyyah','التلاوة النظرية')}
-      ${tabBtn('talawah','التلاوة')}
+      ${Object.keys(TRACK_META).map(k=>tabBtn(k)).join('')}
     </div>
 
     <div class="card">${ sessionTab==='hifz' ? hifzForm(d) : sessionTab==='murajaa' ? murajaaForm(d) : sessionTab==='nazariyyah' ? nazariyyahForm(d) : talawahForm(d) }</div>
 
-    <div style="display:flex; gap:10px">
+    <div style="display:flex; gap:10px; align-items:center">
       <button class="btn btn-primary" onclick="saveSession()">💾 حفظ الجلسة</button>
       <button class="btn btn-line" onclick="sessionDraft=null; switchView('dashboard')">إلغاء</button>
+      <span class="small-note">${includedCount} من ٤ مسارات مُضمَّنة</span>
     </div>
   `;
 }
-function tabBtn(key,label){
-  return `<div class="tab-btn ${sessionTab===key?'active':''}" onclick="sessionTab='${key}'; render()">${label}</div>`;
+function tabBtn(key){
+  const meta = TRACK_META[key];
+  const included = sessionDraft.tracks[key];
+  return `<div class="tab-btn ${sessionTab===key?'active':''}" onclick="sessionTab='${key}'; render()">
+    <span style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-left:6px;background:${included?'var(--good)':'#c9c1af'}"></span>${meta.label}
+  </div>`;
 }
 function setAttendance(v){ sessionDraft.attendance = v; render(); }
+
+function trackToggleHeader(key, title){
+  const included = sessionDraft.tracks[key];
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px">
+      <h3 style="margin:0"><span class="dot"></span> ${title}</h3>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13.5px;font-weight:700;color:${included?'var(--good)':'var(--ink-soft)'}">
+        <input type="checkbox" ${included?'checked':''} onchange="toggleTrack('${key}', this.checked)" style="width:17px;height:17px;">
+        تضمين هذا المسار في الجلسة
+      </label>
+    </div>`;
+}
 
 function rangeFields(prefix, obj){
   return `
@@ -358,62 +430,75 @@ function evalGroup(prefix, options, current){
 }
 
 function hifzForm(d){
+  const on = d.tracks.hifz;
   return `
-    <h3><span class="dot"></span> مقدار الحفظ (الاستظهار)</h3>
-    ${rangeFields('hifz', d.hifz)}
-    <div class="subhead"><span class="dot"></span>تقييم الحفظ</div>
-    ${evalGroup('hifz.evaluation', ["جيد","متوسط","ضعيف يعاد"], d.hifz.evaluation)}
-    <hr class="sep">
-    <div class="field"><label>مقدار الحفظ للدرس القادم</label>
-      <textarea rows="2" oninput="upd('hifz.nextPortion', this.value)" placeholder="مثال: من سورة البقرة آية ١ إلى آية ١٠">${d.hifz.nextPortion||''}</textarea>
+    ${trackToggleHeader('hifz','مقدار الحفظ (الاستظهار)')}
+    <div class="${on?'':'track-off'}">
+      ${rangeFields('hifz', d.hifz)}
+      <div class="subhead"><span class="dot"></span>تقييم الحفظ</div>
+      ${evalGroup('hifz.evaluation', ["جيد","متوسط","ضعيف يعاد"], d.hifz.evaluation)}
+      <hr class="sep">
+      <div class="field"><label>مقدار الحفظ للدرس القادم</label>
+        <textarea rows="2" oninput="upd('hifz.nextPortion', this.value)" placeholder="مثال: من سورة البقرة آية ١ إلى آية ١٠">${d.hifz.nextPortion||''}</textarea>
+      </div>
     </div>
   `;
 }
 function murajaaForm(d){
+  const on = d.tracks.murajaa;
   return `
-    <h3><span class="dot"></span> مراجعة القريب</h3>
-    ${rangeFields('murajaa.qareeb', d.murajaa.qareeb)}
-    ${evalGroup('murajaa.qareeb.evaluation', ["جيد","متوسط","ضعيف يحتاج إعادة"], d.murajaa.qareeb.evaluation)}
-    <hr class="sep">
-    <h3><span class="dot"></span> مراجعة البعيد</h3>
-    ${rangeFields('murajaa.baeed', d.murajaa.baeed)}
-    ${evalGroup('murajaa.baeed.evaluation', ["جيد","متوسط","ضعيف يحتاج إعادة"], d.murajaa.baeed.evaluation)}
+    ${trackToggleHeader('murajaa','مسار المراجعة')}
+    <div class="${on?'':'track-off'}">
+      <div class="subhead"><span class="dot"></span>مراجعة القريب</div>
+      ${rangeFields('murajaa.qareeb', d.murajaa.qareeb)}
+      ${evalGroup('murajaa.qareeb.evaluation', ["جيد","متوسط","ضعيف يحتاج إعادة"], d.murajaa.qareeb.evaluation)}
+      <hr class="sep">
+      <div class="subhead"><span class="dot"></span>مراجعة البعيد</div>
+      ${rangeFields('murajaa.baeed', d.murajaa.baeed)}
+      ${evalGroup('murajaa.baeed.evaluation', ["جيد","متوسط","ضعيف يحتاج إعادة"], d.murajaa.baeed.evaluation)}
+    </div>
   `;
 }
 function nazariyyahForm(d){
+  const on = d.tracks.nazariyyah;
   return `
-    <h3><span class="dot"></span> المتن</h3>
-    <div class="grid g2">
-      <div class="field"><label>المتن</label>
-        <select onchange="upd('talawahNazariyyah.matn', this.value)">
-          ${['تحفة الأطفال','الجزرية (المقدمة الجزرية)'].map(m=>`<option ${d.talawahNazariyyah.matn===m?'selected':''}>${m}</option>`).join('')}
-        </select>
+    ${trackToggleHeader('nazariyyah','التلاوة النظرية')}
+    <div class="${on?'':'track-off'}">
+      <div class="grid g2">
+        <div class="field"><label>المتن</label>
+          <select onchange="upd('talawahNazariyyah.matn', this.value)">
+            ${['تحفة الأطفال','الجزرية (المقدمة الجزرية)'].map(m=>`<option ${d.talawahNazariyyah.matn===m?'selected':''}>${m}</option>`).join('')}
+          </select>
+        </div>
       </div>
-    </div>
-    <div class="grid g2">
-      <div class="field"><label>من بيت</label><input value="${d.talawahNazariyyah.baytFrom||''}" oninput="upd('talawahNazariyyah.baytFrom', this.value)"></div>
-      <div class="field"><label>إلى بيت</label><input value="${d.talawahNazariyyah.baytTo||''}" oninput="upd('talawahNazariyyah.baytTo', this.value)"></div>
-    </div>
-    <div class="field"><label>عنوان مذكرة التجويد</label>
-      <input value="${d.talawahNazariyyah.tajweedNoteTitle||''}" oninput="upd('talawahNazariyyah.tajweedNoteTitle', this.value)" placeholder="مثال: أحكام الميم الساكنة">
+      <div class="grid g2">
+        <div class="field"><label>من بيت</label><input value="${d.talawahNazariyyah.baytFrom||''}" oninput="upd('talawahNazariyyah.baytFrom', this.value)"></div>
+        <div class="field"><label>إلى بيت</label><input value="${d.talawahNazariyyah.baytTo||''}" oninput="upd('talawahNazariyyah.baytTo', this.value)"></div>
+      </div>
+      <div class="field"><label>عنوان مذكرة التجويد</label>
+        <input value="${d.talawahNazariyyah.tajweedNoteTitle||''}" oninput="upd('talawahNazariyyah.tajweedNoteTitle', this.value)" placeholder="مثال: أحكام الميم الساكنة">
+      </div>
     </div>
   `;
 }
 function talawahForm(d){
+  const on = d.tracks.talawah;
   const det = d.talawah.details||{};
   return `
-    <h3><span class="dot"></span> مقدار التلاوة</h3>
-    ${rangeFields('talawah', d.talawah)}
-    <div class="subhead"><span class="dot"></span>تقييم التلاوة</div>
-    ${evalGroup('talawah.evaluation', ["جيدة","ضعيفة"], d.talawah.evaluation)}
-    <hr class="sep">
-    <div class="subhead"><span class="dot"></span>تفصيل الملاحظات</div>
-    <div class="checks">
-      ${TAJWEED_DETAILS.map(t=>`
-        <label class="check-item">
-          <input type="checkbox" ${det[t.key]?'checked':''} onchange="upd('talawah.details.${t.key}', this.checked)">
-          ${t.label}
-        </label>`).join('')}
+    ${trackToggleHeader('talawah','مقدار التلاوة')}
+    <div class="${on?'':'track-off'}">
+      ${rangeFields('talawah', d.talawah)}
+      <div class="subhead"><span class="dot"></span>تقييم التلاوة</div>
+      ${evalGroup('talawah.evaluation', ["جيدة","ضعيفة"], d.talawah.evaluation)}
+      <hr class="sep">
+      <div class="subhead"><span class="dot"></span>تفصيل الملاحظات</div>
+      <div class="checks">
+        ${TAJWEED_DETAILS.map(t=>`
+          <label class="check-item">
+            <input type="checkbox" ${det[t.key]?'checked':''} onchange="upd('talawah.details.${t.key}', this.checked)">
+            ${t.label}
+          </label>`).join('')}
+      </div>
     </div>
   `;
 }
@@ -427,7 +512,14 @@ function upd(path, value){
 }
 
 function saveSession(){
+  const included = Object.entries(sessionDraft.tracks).filter(([,v])=>v).map(([k])=>k);
+  if(included.length===0) return toast("فعّل مسارًا واحدًا على الأقل قبل الحفظ");
   sessionDraft.date = document.getElementById("sd-date")?.value || sessionDraft.date;
+  // إفراغ بيانات أي مسار غير مُضمَّن حتى تبقى المسارات مستقلة تمامًا في السجل والتقارير
+  Object.keys(TRACK_META).forEach(key=>{
+    const field = TRACK_META[key].field;
+    if(!sessionDraft.tracks[key]) sessionDraft[field] = null;
+  });
   DB.sessions.push(sessionDraft);
   saveDB();
   toast("تم حفظ الجلسة");
